@@ -1,0 +1,13 @@
+﻿band,rows,clicks,ctr,feature
+≤0,81539,1506,0.018469689,cosine_similarity
+"(0,0.2]",685256,20728,0.030248549,cosine_similarity
+"(0.2,0.4]",356970,21368,0.059859372,cosine_similarity
+"(0.4,0.6]",30921,3282,0.10614146,cosine_similarity
+"(0.6,0.8]",433,97,0.22401848,cosine_similarity
+>0.8,68,35,0.51470588,cosine_similarity
+≤0,29408,785,0.026693417,entity_cosine_similarity
+"(0,0.2]",120435,3814,0.031668535,entity_cosine_similarity
+"(0.2,0.4]",244192,8856,0.036266544,entity_cosine_similarity
+"(0.4,0.6]",292590,12816,0.043801907,entity_cosine_similarity
+"(0.6,0.8]",192350,11064,0.057520146,entity_cosine_similarity
+>0.8,22753,1515,0.066584626,entity_cosine_similarity

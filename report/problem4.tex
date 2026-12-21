@@ -1,0 +1,62 @@
+\clearpage
+\stepcounter{section}
+\section*{problem4}
+\subsection{向量白化与余弦排序}
+Su 等\cite{su2021whitening}研究了白化对语义相似度的影响。原文表 1 中，BERT-base 在 STS-B 上的余弦相似度与人工评分的 Spearman 相关系数从 0.5904 提高到 0.7134，白化后从 768 维降至 256 维仍达到 0.7143。我们检验这一结果能否迁移到第一问的新闻排序中。
+
+\subsection{复现步骤}
+\subsubsection{估计变换}
+原文用目标数据集的全部无标签句子估计白化参数。这里按时间滚动，分别在 11 月 11、12、13 日验证，14 日复核。每次从 9 日到评价日前一天的候选和阅读历史中提取新闻，按新闻编号去重。
+
+参照作者的 \href{https://github.com/bojone/BERT-whitening/blob/main/demo.py}{BERT-whitening 公开代码（demo.py）}，计算新闻向量的均值 $\mu$ 和协方差矩阵 $U\Lambda U^\top$。将特征值从大到小排列，取前 $k$ 个方向，得到
+\[
+  z_{\mathrm{PCA}}=U_k^\top(x-\mu),\qquad
+  z_{\mathrm{W}}=\Lambda_k^{-1/2}z_{\mathrm{PCA}} .
+\]
+白化将各方向的方差调至 1。四次估计中均有 3 个方向的方差接近零，因此保留其余 381 个方向做白化。降维组沿用原文的压缩比例，将 384 维降至 128 维。
+
+\subsubsection{展示内排序}
+将变换后的新闻向量归一化，对完整阅读历史取均值，再按候选与历史均值的余弦相似度排序。无历史时统一记零。各组使用相同的候选集和并列处理规则。
+
+\begin{table}[H]
+\centering\small\linespread{1.12}\selectfont
+\caption{新闻向量处理方式与 nDCG@5}\label{tab:q4}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+\toprule
+处理方式 & 维数 & 11 日 & 12 日 & 13 日 & 三折均值 & 14 日\\
+\midrule
+原始向量 & 384 & 0.37752 & 0.33350 & 0.32102 & 0.34401 & 0.31038\\
+中心化 & 384 & 0.39130 & 0.35438 & 0.33469 & \textbf{0.36012} & \textbf{0.31952}\\
+PCA & 128 & 0.39247 & 0.35354 & 0.33370 & 0.35991 & 0.31768\\
+白化 & 381 & 0.36385 & 0.32242 & 0.29701 & 0.32776 & 0.29297\\
+白化 & 128 & 0.37270 & 0.33219 & 0.30550 & 0.33680 & 0.30479\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\clearpage
+\subsection{结果与适用性}
+\subsubsection{与原文的比较}
+原文用人工评分衡量句对的语义相似度，本项目用点击记录评价候选排序。表~\ref{tab:q4compare} 按处理步骤比较两项实验的得分变化。
+
+\begin{table}[H]
+\centering\small\linespread{1.15}\selectfont
+\caption{原文与本项目各阶段的得分}\label{tab:q4compare}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrr@{}}
+\toprule
+数据 & 指标 & 原始向量 & 白化 & 白化后保留三分之一维度\\
+\midrule
+STS-B（原文表 1） & Spearman $\rho$ & 0.5904 & 0.7134 & 0.7143\\
+MIND（三折均值） & nDCG@5 & 0.34401 & 0.32776 & 0.33680\\
+MIND（14 日） & nDCG@5 & 0.31038 & 0.29297 & 0.30479\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+两项实验中，白化后进一步降维都提高了得分。差异出现在白化这一步。原文中，白化提高了余弦相似度与人工评分的一致性。在新闻排序中，两种白化方案连续四天低于原始向量，降维只弥补了部分损失。
+
+\subsubsection{对新闻排序的启示}
+同样保留 128 维，白化比 PCA 的三折均分低 0.02311。两者使用相同的主方向，差别在于白化将各方向的方差调至 1。部分高方差方向可能承载读者偏好的主题，降低这些方向的相对权重后，候选新闻之间的兴趣差异也随之减弱。
+
+第一问的余弦排序可优先采用中心化。若需压缩向量，128 维 PCA 的三折均分仅比中心化低 0.00022，同等精度下每篇新闻的向量存储量减少约三分之二。这项实验只改变余弦排序的输入，LambdaRank 使用变换后的特征还需重新训练和验证。
+

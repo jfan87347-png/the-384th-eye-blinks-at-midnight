@@ -1,0 +1,23 @@
+{
+  "model": "sentence-transformers/all-MiniLM-L6-v2",
+  "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+  "model_weights_sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db",
+  "dimension": 384,
+  "max_seq_length": 256,
+  "normalized": true,
+  "dtype": "float32",
+  "device": "cpu",
+  "threads": 4,
+  "text_rule": "stripped title + single space + stripped abstract; strip whole string",
+  "source_news_sha256": {
+    "train": "cd49d7da275e9c405f627d75a0de9d4ec6ad43ff8a8db5d23a447591676e09d6",
+    "dev": "e5d144667558c449d16084fe6bfa01940c2f5d5785ea9f9110292bc3b94eb822"
+  },
+  "rows": 65238,
+  "seconds": 231.56892800331116,
+  "completed_at_utc": "2026-11-15T09:24:52.195157+00:00",
+  "sha256": {
+    "news_embedding.npy": "3600d8ee5b33df0238d90681c0d77221d88955d36163e7ea84a187a60353936d",
+    "news_embedding_index.tsv": "df522f040a58cd8e43e4095710bcd4ec2dace428175a26148690cc5b0479e83c"
+  }
+}

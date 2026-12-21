@@ -1,0 +1,506 @@
+% !TeX program = xelatex
+% 完整 TeX 环境使用原模板；BasicTeX 可用 ctexart 与 BibTeX 编译。
+\newif\ifuseelegant
+\useeleganttrue
+\def\checkpkg#1{\IfFileExists{#1.sty}{}{\useelegantfalse}}
+\checkpkg{multirow}\checkpkg{biblatex}\checkpkg{abstract}\checkpkg{enumitem}
+\checkpkg{newtxmath}\checkpkg{appendix}\checkpkg{footmisc}
+\ifuseelegant
+  \documentclass[lang=cn,bibtex,a4paper,12pt]{elegantpaper}
+  \addbibresource{reference.bib}
+\else
+  \documentclass[UTF8,a4paper,12pt,scheme=plain,fontset=none]{ctexart}
+  \usepackage[margin=25mm]{geometry}
+  \usepackage[hidelinks]{hyperref}
+  \setCJKmainfont[BoldFont=PingFang SC Semibold]{Songti SC}
+  \setCJKsansfont{PingFang SC}
+  \setCJKmonofont{PingFang SC}
+  \setmainfont{Times New Roman}
+  \renewcommand{\abstractname}{摘要}
+  \renewcommand{\refname}{参考文献}
+  \newcommand{\keywords}[1]{\par\noindent\textbf{关键词}\quad #1\par}
+  \setlength{\parindent}{2em}
+  \ctexset{section={format=\large\bfseries,beforeskip=12pt,afterskip=6pt},
+           subsection={format=\normalsize\bfseries,beforeskip=8pt,afterskip=4pt}}
+  \renewcommand{\tablename}{表}
+  \renewcommand{\figurename}{图}
+\fi
+\linespread{1.5}
+\setlength{\emergencystretch}{2em}
+\usepackage{booktabs,graphicx,float,amsmath,xcolor}
+\hypersetup{hidelinks}
+\raggedbottom
+\setlength{\intextsep}{10pt plus 2pt minus 2pt}
+\widowpenalty=10000
+\clubpenalty=10000
+\title{MIND-small 新闻排序与跨日模型选择}
+\author{MIND-small}
+\date{2026年12月}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+新闻与读者历史兴趣越相似，点击率总体越高。我们以文本余弦排序为基准，用 75 个特征比较七种监督模型。完整历史下，LambdaRank 的三折平均 nDCG@5 最高（0.37232）。11 月 14 日，它将基准得分从 0.31038 提高到 0.33517，已见和未见读者均有显著提升。保留 35\% 的训练展示时，LambdaRank 仍居首。降至 15\% 时，校正正则化强度的 Ridge 表现最好。
+\end{abstract}
+\keywords{新闻排序，语义相似度，正则化，滚动验证}
+
+\stepcounter{section}
+\section*{problem1}
+\subsection{新闻内容与点击行为分析}
+\subsubsection{样本范围与概况}
+选取 MIND-small\cite{mind} 训练包中 2019 年 11 月 9--14 日的全部 \texttt{development} 记录。每次展示中的每条候选新闻计为一次曝光，点击率为点击数与曝光数之比。
+
+\begin{table}[H]
+\centering\small\linespread{1.15}\selectfont
+\caption{2019 年 11 月 9--14 日开发样本概况}\label{tab:q1scope}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrrrr@{}}
+\toprule
+读者数 & 展示数 & 不同候选新闻数 & 候选曝光数 & 点击数 & 点击率 & 空历史展示数\\\midrule
+10,024 & 31,697 & 14,002 & 1,181,137 & 48,066 & 4.07\% & 708\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\subsubsection{新闻语义聚类与点击率}
+采用肘部法确定聚类数 $K=8$，对 14,002 篇去重新闻的 384 维文本向量进行 K-means 聚类。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/q1_clusters.pdf}
+\caption{新闻语义聚类与各簇点击率}\label{fig:content}
+\end{figure}
+
+图~\ref{fig:content} 中，治安与事故（6.70\%）、球员与球队（5.72\%）、天气与灾害（4.47\%）三个主题的点击率高于总体水平（4.07\%），分别高出 2.63、1.65 和 0.40 个百分点。
+
+\subsubsection{历史兴趣与余弦相似度}
+记新闻 $j$ 的标题与摘要对应的 384 维文本单位向量为 $v_j$。将标题与摘要中的实体按编号去重，得到有向量的实体集合 $E_j$。对其 100 维实体单位向量 $a_q$ 求均值并单位化，得到新闻实体向量 $e_j$。记 $N(x)=x/\|x\|_2$，则
+\[
+ e_j=N\!\left(\frac{1}{|E_j|}\sum_{q\in E_j}a_q\right),\qquad
+ \bar v_i=\frac{1}{|H_i|}\sum_{h\in H_i}v_h,\qquad
+ \bar e_i=\frac{1}{|H_i^e|}\sum_{h\in H_i^e}e_h .
+\]
+其中，$H_i$ 为展示 $i$ 前的完整阅读序列，$H_i^e$ 仅保留有实体向量的记录。$\bar v_i$ 和 $\bar e_i$ 分别表示文本与实体历史兴趣。将候选向量与对应的历史均向量计算余弦，得到两个标量：
+\[
+ s_{ij}=\frac{v_j^\top\bar v_i}{\|v_j\|_2\|\bar v_i\|_2},\qquad
+ s^{e}_{ij}=\frac{e_j^\top\bar e_i}{\|e_j\|_2\|\bar e_i\|_2}.
+\]
+
+\subsubsection{相似度与点击率}
+将两种余弦相似度分别划分为六档。文本分析覆盖 1,155,187 条有阅读历史的曝光，实体分析覆盖 901,728 条候选与历史均有实体向量的曝光。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=.96\linewidth]{figures/q1_cosine_bins.pdf}
+\caption{文本和实体相似度与点击率}\label{fig:cos}
+\end{figure}
+
+图~\ref{fig:cos} 显示，文本相似度和实体相似度与点击率均呈正相关趋势。文本相似度从 $(0,0.2]$ 升至 $(0.2,0.4]$ 时，点击率由 3.02\% 升至 5.99\%。实体相似度从最低档升至最高档时，点击率由 2.67\% 升至 6.66\%。
+
+在 27,074 次可配对的展示中，点击新闻的文本和实体相似度分别比未点击新闻平均高 0.0532 和 0.0413。文本相似度覆盖的曝光更多，我们用它建立初始排序模型。
+
+384 维文本向量能识别措辞不同但内容相近的新闻，也可用于新文章排序，但单个坐标难以解释，且难以反映实时热度。为保留历史均值可能稀释的局部兴趣，我们还从逐篇相似度中提取最大值、最高三项均值等特征。
+
+\subsection{建立初始排序模型}
+\subsubsection{文本余弦相似度排序}
+在每次展示中，按候选新闻与完整阅读历史的文本余弦相似度 $s_{ij}$ 从高到低排序。空历史的候选得分均设为零，同分时按展示与新闻编号的固定哈希值排序。该规则无需训练，也不使用点击标签打分。
+
+\subsubsection{开发集验证结果}
+与第二问共用 11 月 11、12、13 日三个验证日，14 日用于复核。主指标 nDCG@5 按名次 $r$ 对前五名的点击项赋权 $1/\log_2(1+r)$，再除以理想排序收益。各指标先在同一日内按展示等权平均，再对三日取均值。
+
+\begin{table}[H]
+\centering\small\linespread{1.12}\selectfont
+\caption{完整历史下的余弦排序表现}\label{tab:q1}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+验证日 & 展示次数 & AUC & MRR & nDCG@5 & nDCG@10\\\midrule
+11 日 & 6,712 & 0.64227 & 0.34500 & 0.37752 & 0.42898\\
+12 日 & 6,836 & 0.62563 & 0.30726 & 0.33350 & 0.39392\\
+13 日 & 6,327 & 0.63905 & 0.29856 & 0.32102 & 0.37903\\
+\midrule 三日均值 & --- & 0.63565 & 0.31694 & 0.34401 & 0.40065\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\subsubsection{模型选择问题}
+余弦排序的平均 AUC 为 0.63565，说明文本相似度能区分部分点击与未点击新闻。但 nDCG@5 从 0.37752 降至 0.32102，前五名的排序质量随日期波动。围绕这一现象，我们提出三个问题。
+
+\textbf{线性模型。} 将文本相似度、实体匹配和阅读行为等特征纳入逻辑回归，能否提高次日的 nDCG@5？
+
+\textbf{正则化与特征筛选。} 当多个特征描述相近的兴趣时，收缩系数能否减小跨日波动？筛选少量特征能否保留排序效果？
+
+\textbf{非线性模型与排序目标。} 树模型和神经网络能否通过特征交互超过线性模型？在相同树结构下，直接优化排序能否比预测点击概率更有效？
+
+\stepcounter{section}
+\section*{problem2}
+\subsection{多维特征与模型选择的实验设计}
+\subsubsection{特征构建}
+每条候选新闻包含 9 个维度的 75 个特征（独热编码前），见表~\ref{tab:features}。
+
+\begin{table}[H]
+\centering\small\linespread{1.02}\selectfont
+\caption{监督学习模型的特征维度}\label{tab:features}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llcl@{}}
+\toprule
+编号 & 特征维度 & 特征数 & 描述内容\\\midrule
+DIM 01 & 新闻内容 & 7 & 候选新闻的主题类别与文本属性\\
+DIM 02 & 展示时间 & 3 & 新闻展示所处的时段与日期特征\\
+DIM 03 & 阅读历史 & 7 & 读者的阅读规模与兴趣分布\\
+DIM 04 & 候选集合 & 3 & 同次展示的候选规模与类别构成\\
+DIM 05 & 读者与新闻匹配 & 13 & 候选内容与读者历史兴趣的契合程度\\
+DIM 06 & 新闻实体属性 & 10 & 新闻涉及的实体及其分布特征\\
+DIM 07 & 历史实体兴趣 & 8 & 读者关注的实体及兴趣集中程度\\
+DIM 08 & 实体匹配 & 20 & 候选实体与历史关注对象的关联程度\\
+DIM 10 & 文本与实体融合 & 4 & 文本匹配与实体匹配的共同表现\\
+\midrule
+合计 & 9 个维度 & 75 & \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\begingroup
+\setlength{\intextsep}{6pt}
+每折仅用训练集拟合 73 个数值特征的标准化参数和两个类别特征的独热编码。
+
+\subsubsection{模型选择与比较方案}
+第一问中，余弦排序的 nDCG@5 连续两天下降。我们用相同的 75 个特征训练七种模型，考察正则化、排序目标和历史长度对次日排序的影响。
+
+\begin{figure}[H]
+\centering
+\begingroup
+\color{black}
+\setlength{\fboxsep}{6pt}
+\setlength{\fboxrule}{.5pt}
+\small\linespread{1.12}\selectfont
+\newcommand{\qstage}[1]{\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{\centering #1}}}
+\newcommand{\qbranch}[1]{\fbox{\parbox[c][3.8em][c]{\dimexpr.485\linewidth-2\fboxsep-2\fboxrule\relax}{\centering #1}}}
+\newcommand{\qdown}{\par\vspace{1pt}$\downarrow$\par\vspace{1pt}}
+\qstage{\textbf{以第一问的文本余弦排序为基准}\\同一次展示内，按候选新闻与读者历史兴趣的相似度排序}
+\qdown
+\qbranch{\textbf{固定 75 个特征，比较模型}\\比较正则化模型、树模型和神经网络\\比较各模型相对余弦排序的增益}\hfill
+\qbranch{\textbf{固定模型类型，比较历史窗口}\\分别使用完整历史和最近五条记录\\比较已见与未见读者的结果}
+\qdown
+\qstage{\textbf{11--13 日滚动验证}\\两个窗口分别调参，按三日平均 nDCG@5 选择模型和历史窗口}
+\qdown
+\qstage{\textbf{14 日复核}\\用 9--13 日的数据重新训练，按读者配对抽样估计分差的置信区间}
+\endgroup
+\caption{模型与历史窗口的比较方案}\label{fig:q2design}
+\end{figure}
+
+\subsubsection{研究假设与对照实验}
+\begin{table}[H]
+\centering\small\linespread{1.16}\selectfont
+\caption{研究预期与对照设计}\label{tab:hypotheses}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}p{.19\linewidth}p{.36\linewidth}p{.40\linewidth}@{}}
+\toprule
+研究问题 & 预期 & 比较方法\\\midrule
+线性模型 & 结合新闻属性和阅读行为，前五名排序更准确。 & 比较无正则 Logistic 与余弦排序的 nDCG@5。\\
+正则化与筛选 & 收缩系数能减小跨日波动，筛选变量后得分接近。 & 比较三折均分、跨日标准差和非零系数个数。\\
+非线性关系 & 树模型和神经网络能利用特征间的交互。 & 固定输入，比较 LightGBM、MLP 和 Ridge。\\
+排序目标 & 直接学习展示内的顺序有助于改善前五名排序。 & 固定树结构、学习率和轮数，比较分类与排序目标。\\
+历史长度 & 完整历史有助于估计两类读者的长期兴趣。 & 分别在已见和未见读者中比较完整历史与末五条。\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\endgroup
+\clearpage
+\begingroup
+\setlength{\intextsep}{5pt}
+\subsubsection{模型复杂度与约束条件}
+记 $\mathcal L$ 为训练集上逻辑回归的二元交叉熵之和，$b$ 为截距，$\beta$ 为系数向量。正则化目标为
+\[
+ \mathcal L(b,\beta)+\frac{1}{C}
+ \left[\alpha\|\beta\|_1+\frac{1-\alpha}{2}\|\beta\|_2^2\right].
+\]
+截距 $b$ 不受惩罚。$C$ 越小，收缩越强。$\alpha$ 控制稀疏惩罚的比重。
+
+每个历史窗口独立搜索。三种正则模型共用 13 档 $C$，包括 $10^{-k}$ 和 $3\times10^{-k}$（$k=3,\ldots,7$），另加 0.01、0.1 和 1。两种 LightGBM 树模型\cite{lightgbm} 共用结构网格。
+\begin{table}[H]
+\centering\small\linespread{1.16}\selectfont
+\caption{每个历史窗口的参数搜索范围}\label{tab:grid}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lp{.62\linewidth}r@{}}
+\toprule
+模型 & 参数约束与评价轮次 & 候选数\\\midrule
+Logistic & 无正则，按预测点击概率排序 & 1\\
+Ridge & $\alpha=0$，搜索 $C$ & 13\\
+Lasso & $\alpha=1$，搜索 $C$ & 13\\
+Elastic Net & $\alpha\in\{0.1,0.3,0.5,0.7,0.9\}$，与 $C$ 联合搜索 & 65\\
+分类树、排序树 & 各 12 组。深度 2--6，叶数上限 4--31，每叶至少 50--500 个样本，学习率 0.03、0.05 或 0.1。评价第 10、20、40、80、120、200 轮。 & 各 72\\
+MLP & 12 组。单层 16、32、64 或双层 64/32，Dropout 为 0--0.5，权重衰减 0--0.01，AdamW 学习率 0.0003--0.003，批量 1,024--4,096。逐轮评价前 8 轮。 & 96\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\subsubsection{参数搜索与选择方法}
+\begin{table}[H]
+\centering\small\linespread{1.16}\selectfont
+\caption{候选配置的筛选与复核}\label{tab:selection}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lp{.33\linewidth}p{.46\linewidth}@{}}
+\toprule
+阶段 & 线性模型 & 树模型与 MLP\\\midrule
+11 日初筛 & 全部 92 个配置直接进入三折验证。 & 用种子 42 评分，每类保留前五个结构与轮数组合。\\
+三折复核 & 求解器确定，每个配置每折拟合一次。 & 每折用 42、123、2024、2025、2026 五个种子，复用初筛已有得分。\\
+逐日汇总 & 每折一个得分。 & 每个配置共 15 个得分，先取同日五种子均值。\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+每个模型在两个历史窗口下分别选参，再按三日均分从 14 个方案中择优。同分时优先选轮数较少、$C$ 较小的配置。
+
+完整历史下，LambdaRank 初筛第四的 200 轮配置以 0.37232 超过初筛第一的 120 轮配置（0.37198）。两个窗口选出的 MLP 配置相同。两个隐藏层分别有 64 和 32 个神经元，学习率为 0.001，批量为 2,048，训练 8 轮，Dropout 和权重衰减均为零。
+\endgroup
+
+\clearpage
+\begingroup
+\setlength{\intextsep}{6pt}
+\subsection{实验结果与分析}
+\subsubsection{时间划分与评价方法}
+新闻热点随日期变化。为模拟次日推荐，每折只用此前的展示训练，同次展示的候选始终放在一起。开发集共六天，从 9--10 日起逐日扩展训练集，按 11--13 日 nDCG@5 的均值选参，14 日留作复核。
+\begin{table}[H]
+\linespread{1.18}\selectfont
+\centering\small
+\caption{扩展窗口与重训样本（2019 年 11 月）}\label{tab:split}
+\begin{tabular*}{.98\linewidth}{@{\extracolsep{\fill}}llrrrr@{}}
+\toprule
+训练期 & 评价日 & 训练候选 & 评价候选 & 评价展示 & 维度\\\midrule
+9--10 日 & 11 日验证 & 211,812 & 237,002 & 6,712 & 251\\
+9--11 日 & 12 日验证 & 448,814 & 239,536 & 6,836 & 267\\
+9--12 日 & 13 日验证 & 688,350 & 249,408 & 6,327 & 279\\
+9--13 日 & 14 日复核 & 937,758 & 243,379 & 6,049 & 283\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+表中维度为独热编码后的列数。两个窗口共用候选和标签，分别用完整历史和末五条计算兴趣与匹配特征。不足五条时全部保留。
+
+\subsubsection{三折滚动验证结果}
+\begin{table}[H]
+\centering\small\linespread{1.00}\selectfont
+\caption{完整历史下的三折验证 nDCG@5}\label{tab:val}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+模型 & 11 日 & 12 日 & 13 日 & 三折均值 & 跨日标准差\\\midrule
+余弦排序 & 0.37752 & 0.33350 & 0.32102 & 0.34401 & 0.02968\\
+LambdaRank & 0.41761 & 0.35635 & 0.34299 & \textbf{0.37232} & 0.03979\\
+LightGBM & 0.40701 & 0.34870 & 0.34400 & 0.36657 & 0.03510\\
+Ridge & 0.40487 & 0.34672 & 0.33747 & 0.36302 & 0.03654\\
+Elastic Net & 0.40123 & 0.34922 & 0.33824 & 0.36290 & 0.03365\\
+Lasso & 0.38930 & 0.34749 & 0.33770 & 0.35816 & 0.02740\\
+MLP & 0.38571 & 0.33567 & 0.33016 & 0.35051 & 0.03060\\
+Logistic & 0.40410 & 0.32353 & 0.32076 & 0.34946 & 0.04734\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\begin{table}[H]
+\centering\small\linespread{1.00}\selectfont
+\caption{末五条历史下的三折验证 nDCG@5}\label{tab:valshort}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+模型 & 11 日 & 12 日 & 13 日 & 三折均值 & 跨日标准差\\\midrule
+余弦排序 & 0.35062 & 0.31726 & 0.30268 & 0.32352 & 0.02458\\
+LambdaRank & 0.38846 & 0.32720 & 0.31284 & \textbf{0.34283} & 0.04016\\
+LightGBM & 0.38102 & 0.31685 & 0.30877 & 0.33555 & 0.03959\\
+Ridge & 0.37462 & 0.32567 & 0.31200 & 0.33743 & 0.03292\\
+Elastic Net & 0.37144 & 0.32525 & 0.31229 & 0.33633 & 0.03110\\
+Lasso & 0.35822 & 0.32490 & 0.31231 & 0.33181 & 0.02372\\
+MLP & 0.35671 & 0.30835 & 0.30117 & 0.32208 & 0.03021\\
+Logistic & 0.37703 & 0.29778 & 0.29428 & 0.32303 & 0.04680\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+
+
+\endgroup
+\clearpage
+\begingroup
+\setlength{\intextsep}{5pt}
+LambdaRank 在两个窗口的三折均分均最高。完整历史下，七种模型的均分都超过余弦排序。只用末五条时，Logistic 和 MLP 略低于余弦排序。
+\subsubsection{正则化与变量选择}
+各正则化模型均选取三折滚动验证平均 nDCG@5 最高的参数组合。对每个模型，两个历史窗口选出的最优参数一致。表~\ref{tab:linearfit} 报告完整历史下的结果。非零项数按折统计系数绝对值超过 $10^{-7}$ 的特征列数，再取三折平均。
+\begin{table}[H]
+\centering\small\linespread{1.16}\selectfont
+\caption{完整历史下各线性模型的最优参数与稀疏性}\label{tab:linearfit}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+模型 & $C$ & $\alpha$ & 非零项数 & nDCG@5 & 较余弦排序增益\\\midrule
+Logistic & --- & --- & 265.33 & 0.34946 & $+0.00545$\\
+Ridge & 0.0001 & 0 & 265.33 & 0.36302 & $+0.01901$\\
+Elastic Net & 0.0003 & 0.1 & 38.67 & 0.36290 & $+0.01889$\\
+Lasso & 0.001 & 1 & 11.67 & 0.35816 & $+0.01415$\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+Ridge 在线性模型中得分最高。Elastic Net 平均保留 38.67 个非零系数，约为 Ridge 的 15\%，得分仅低 0.00012。Lasso 的非零系数最少，跨日标准差也最低（0.02740）。
+
+逐个将变量系数置零，以三折平均 nDCG@5 的下降量衡量排序贡献（表~\ref{tab:mask}）。
+\begin{table}[H]
+\centering\small\linespread{1.06}\selectfont
+\caption{正则化模型的主要特征及其排序贡献}\label{tab:mask}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lcrrr@{}}
+\toprule
+特征 & Lasso 入选折数 & Ridge & Lasso & Elastic Net\\\midrule
+相对文本相似度 & 3/3 & 0.00120 & \textbf{0.00645} & \textbf{0.00479}\\
+子类别匹配比例 & 3/3 & 0.00182 & 0.00304 & 0.00293\\
+是否读过同一子类别 & 3/3 & 0.00157 & 0.00214 & 0.00240\\
+标题实体相似度 & 2/3 & 0.00020 & 0.00198 & 0.00079\\
+摘要长度 & 2/3 & 0.00182 & 0.00188 & 0.00132\\
+历史相似度标准差 & 2/3 & \textbf{0.00297} & 0.00137 & 0.00191\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+相对文本相似度在 Lasso 和 Elastic Net 中的平均贡献最高，历史相似度标准差在 Ridge 中居首。两项子类别特征在三个模型的每一折中均有正贡献。
+
+\endgroup
+\clearpage
+\begingroup
+\setlength{\intextsep}{4pt}
+\subsubsection{非线性模型的预测能力}
+完整历史下，LightGBM 分类模型连续三天超过 Ridge，均分高 0.00355。只用末五条时，它在后两天落后。较长的历史可能让树模型更容易区分不同兴趣群体对相似新闻的偏好。MLP 在两个窗口均低于 Ridge，说明增加模型复杂度未必能改善排序。
+
+\subsubsection{分类目标与排序目标的对比}
+LightGBM 分类模型逐条预测点击概率，LambdaRank 比较同次展示内新闻的相对顺序。完整历史下，两者的输入特征、树参数和五个随机种子相同，只有学习目标不同。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/q2_objectives.pdf}
+\caption{完整历史下两种学习目标的 nDCG@5}\label{fig:objectives}
+\end{figure}
+
+LambdaRank 的三折均分高 0.00574，优势来自前两天，13 日分类模型略胜。14 日差距缩至 0.00106。按读者配对重抽 20,000 次，差值的 99\% 置信区间为 $[-0.00303,0.00523]$。
+
+\endgroup
+\begingroup
+\setlength{\intextsep}{6pt}
+\subsubsection{完整历史与末五条历史}
+\begin{figure}[H]
+\centering
+\includegraphics[width=.87\linewidth]{figures/q2_v2_windows.pdf}
+\caption{两种历史窗口的三折均分与逐日差值}\label{fig:rolling}
+\end{figure}
+图~\ref{fig:rolling} 中，七种模型在三个验证日的 21 次比较中，完整历史均占优。完整历史下得分最低的监督模型 Logistic（0.34946）也超过末五条下的最佳模型 LambdaRank（0.34283）。
+
+\endgroup
+\begingroup
+\setlength{\intextsep}{6pt}
+\subsubsection{已见与未见读者的排序表现}
+按读者是否出现在 9--13 日的训练展示中，将 14 日的读者分为已见和未见两组。两组均可使用展示前的阅读记录。
+
+{\small 以下两表报告 nDCG@5。按读者配对重抽 20,000 次，$^{**}$ 表示增益在 1\% 水平上显著。}
+
+\begin{table}[H]
+\centering\small\linespread{1.15}\selectfont
+\caption{LambdaRank 使用完整历史的增益}\label{tab:groups}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+读者组 & 展示数 & 完整历史 & 末五条 & 增益 & 99\% 置信区间\\\midrule
+全部 & 6,049 & 0.33517 & 0.29629 & $+0.03887^{**}$ & $[0.03099,0.04686]$\\
+已见 & 5,088 & 0.33597 & 0.29503 & $+0.04094^{**}$ & $[0.03212,0.04968]$\\
+未见 & 961 & 0.33089 & 0.30296 & $+0.02793^{**}$ & $[0.01054,0.04551]$\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\begin{table}[H]
+\centering\small\linespread{1.15}\selectfont
+\caption{完整历史下 LambdaRank 相对余弦排序的增益}\label{tab:readercos}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+读者组 & 人数 & 余弦排序 & LambdaRank & 增益 & 99\% 置信区间\\\midrule
+已见 & 3,266 & 0.31145 & 0.33597 & $+0.02453^{**}$ & $[0.01550,0.03362]$\\
+未见 & 758 & 0.30475 & 0.33089 & $+0.02614^{**}$ & $[0.00449,0.04836]$\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+只看末五条记录时，未见组的得分略高。保留完整历史后，已见组提升更多，得分反超。两组的名次随历史窗口改变，说明仅凭读者是否在训练中出现，很难判断推荐效果。
+
+与余弦排序相比，LambdaRank 在两组中的增益接近。即使读者首次出现在展示数据中，模型仍能利用已有的阅读记录，将候选新闻的主题和实体与读者兴趣匹配。
+
+\endgroup
+\begingroup
+\setlength{\intextsep}{5pt}
+\subsubsection{留出日复核与不确定性}
+按三折验证选出的参数，用 9--13 日数据重训七种模型，在 14 日的 6,049 次展示上复核。树模型和 MLP 先对每次展示的五个种子得分取平均。
+
+完整历史下，LambdaRank 相对余弦排序的优势从验证期的 0.02830 降至 0.02478，保留了约 88\%。相比之下，它与分类树的差距从 0.00574 缩至 0.00106。换到新一天，监督模型相对余弦排序的优势更稳定。
+
+\begin{table}[H]
+\centering\small\linespread{1.13}\selectfont
+\caption{14 日 nDCG@5 与相对余弦排序的增益}\label{tab:hold}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+& \multicolumn{2}{c}{完整历史} & \multicolumn{2}{c}{末五条历史} & \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+模型 & 得分 & 增益 & 得分 & 增益 & 历史增益\\\midrule
+余弦排序 & 0.31038 & --- & 0.28418 & --- & $+0.02621$\\
+LambdaRank & 0.33517 & $+0.02478^{**}$ & 0.29629 & $+0.01212^{**}$ & $+0.03887$\\
+LightGBM & 0.33411 & $+0.02372^{**}$ & 0.29363 & $+0.00946^{*}$ & $+0.04047$\\
+Ridge & 0.33428 & $+0.02390^{**}$ & 0.30193 & $+0.01775^{**}$ & $+0.03236$\\
+Elastic Net & 0.33493 & $+0.02455^{**}$ & 0.30125 & $+0.01708^{**}$ & $+0.03368$\\
+Lasso & 0.33361 & $+0.02323^{**}$ & 0.29950 & $+0.01532^{**}$ & $+0.03411$\\
+MLP & 0.33040 & $+0.02002^{**}$ & 0.29804 & $+0.01386^{**}$ & $+0.03236$\\
+Logistic & 0.33469 & $+0.02430^{**}$ & 0.29858 & $+0.01440^{**}$ & $+0.03611$\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+{\small $^{**}$ 和 $^{*}$ 分别表示相对同窗口余弦排序的增益在 1\% 和 5\% 水平上显著。按读者配对重抽 20,000 次，用最大绝对偏差校正 14 项比较。历史增益为完整历史得分减去末五条得分。}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=.94\linewidth]{figures/q2_v2_gains.pdf}
+\caption{相对余弦排序的增益与 99\% 同时置信区间}\label{fig:forest}
+\end{figure}
+
+完整历史下，七种监督模型在留出日的最高分与最低分只差 0.00476，而每种模型从末五条换到完整历史后，得分都提高了 0.03 以上。即使只看两个窗口参数相同的线性模型，结论也一致。在这批展示中，保留较早的阅读记录比更换模型带来的收益更大。
+
+只用末五条时，验证期排名第一的 LambdaRank 在留出日落后于 Ridge。历史信息较少时，树模型在验证期的领先优势未能延续。
+
+\endgroup
+\clearpage
+\subsection{最终方案与测试预期}
+\subsubsection{选择依据}
+\textbf{最终选用完整历史 LambdaRank。} 新闻主题的点击率差异明显。治安与事故类的点击率为 6.70\%，总体为 4.07\%。同次展示中，点击新闻的文本和实体相似度分别比未点击新闻高 0.0532 和 0.0413。模型据此纳入新闻类别、文本和实体匹配特征。
+
+七种模型在三个验证日均受益于完整历史。完整历史 LambdaRank 的三折均分为 0.37232，在 14 个方案中排名第一，比余弦排序高 0.02830。14 日复核时，已见和未见读者的排序均有改善。
+
+\begin{table}[H]
+\centering\small\linespread{1.16}\selectfont
+\caption{研究预期与实验结果}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lp{.71\linewidth}@{}}
+\toprule
+研究预期 & 实验结果\\\midrule
+线性模型改善排序 & 完整历史 Logistic 的三折均分比余弦排序高 0.00545，14 日高 0.02430。\\
+正则化与筛选 & 三种正则化模型的跨日标准差均低于无正则 Logistic。Elastic Net 保留约 15\% 的列，均分仅比 Ridge 低 0.00012。\\
+非线性模型占优 & 完整历史下，LightGBM 超过 Ridge，MLP 低于 Ridge。末五条下，两者均低于 Ridge。\\
+排序目标更有效 & LambdaRank 的三折均分比分类模型高 0.00574，14 日高 0.00106。\\
+完整历史有益 & 14 日，完整历史使已见和未见读者的 LambdaRank 得分分别提高 0.04094 和 0.02793。\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\subsubsection{适用范围与局限}
+模型对同一次展示中的候选新闻排序。有阅读记录时，模型结合读者兴趣打分。没有记录时，主要依靠新闻属性和展示信息。兴趣变化较快时，早期记录可能削弱近期偏好的影响。留出日的区间反映当天的抽样误差，跨日表现还受热点变化影响。
+
+\subsubsection{测试预期}
+在 E1、E2 上分别评价。根据三折验证和留出日结果，预计完整历史 LambdaRank 在两组中的 nDCG@5 均高于余弦排序和末五条 LambdaRank。
+\input{problem3}
+\input{problem4}
+\ifuseelegant
+  \renewcommand*{\bibfont}{\small}
+  \setlength{\bibitemsep}{0pt}
+  \printbibliography[heading=bibintoc,title={参考文献}]
+\else
+  \footnotesize\linespread{1.0}\selectfont\bibliographystyle{unsrt}
+  \bibliography{reference}
+\fi
+\end{document}

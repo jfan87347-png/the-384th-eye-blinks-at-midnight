@@ -1,0 +1,151 @@
+\clearpage
+\stepcounter{section}
+\section*{problem3}
+\begingroup
+\setlength{\intextsep}{6pt}
+\subsection{训练样本量与实验设计}
+\subsubsection{固定验证集，按展示抽样}
+沿用第二问的 75 个特征、完整阅读历史和三个验证日，考察训练样本减少后 LambdaRank 能否保持领先。
+
+每折随机打乱训练展示，分别取前 15\% 和 35\%。每次展示保留全部候选、点击标签和阅读记录。重复抽样 10 次，七种模型共用抽样清单。
+
+\begin{table}[H]
+\centering\small\linespread{1.14}\selectfont
+\caption{各折的训练与验证展示数（11 月）}\label{tab:q3split}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrr@{}}
+\toprule
+训练期 & 验证日 & 15\% 训练 & 35\% 训练 & 全量训练 & 验证展示\\\midrule
+9--10 日 & 11 日 & 866 & 2,021 & 5,773 & 6,712\\
+9--11 日 & 12 日 & 1,873 & 4,370 & 12,485 & 6,836\\
+9--12 日 & 13 日 & 2,898 & 6,762 & 19,321 & 6,327\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\subsubsection{模型拟合与评价}
+固定第二问选出的超参数，每次抽样后重新拟合标准化参数、类别编码和模型。树模型和 MLP 先取五个种子的均分，再对三个验证日等权平均。全量训练的 21 个得分均与第二问一致。
+
+\subsection{训练规模对模型选择的影响}
+\subsubsection{固定超参数下的排序表现}
+\begin{table}[H]
+\centering\small\linespread{1.12}\selectfont
+\caption{不同训练规模下的验证集 nDCG@5}\label{tab:q3scores}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+模型 & 15\% & 35\% & 100\%\\\midrule
+余弦排序 & 0.34401 & 0.34401 & 0.34401\\
+Logistic & $0.34035$ & $0.34670$ & 0.34946\\
+Ridge & $\mathbf{0.35884}$ & $0.36190$ & 0.36302\\
+Lasso & $0.31464$ & $0.35136$ & 0.35816\\
+Elastic Net & $0.35818$ & $0.36197$ & 0.36290\\
+LightGBM & $0.35299$ & $0.36057$ & 0.36657\\
+LambdaRank & $0.34955$ & $\mathbf{0.36300}$ & \textbf{0.37232}\\
+MLP & $0.33132$ & $0.34114$ & 0.35051\\
+\bottomrule
+\end{tabular*}
+\end{table}
+{\small 15\% 和 35\% 列报告十次抽样的均值。余弦排序无需训练。}
+
+\endgroup
+
+\clearpage
+\begingroup
+\setlength{\intextsep}{5pt}
+\subsubsection{不同模型对样本量的敏感性}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/q3_learning_v2.pdf}
+\caption{训练比例与三折平均 nDCG@5}\label{fig:q3learning}
+\end{figure}
+{\small 水平虚线表示余弦排序，误差线表示抽样标准差。}
+
+样本减少后，模型能否保留区分同次展示内不同新闻的特征，直接影响排序。Ridge 收缩系数时仍保留各项特征，多个较弱的匹配信号可以共同影响排名。Lasso 会把部分系数压到零，惩罚过强时，连决定候选顺序的特征也可能被剔除。
+
+第一折保留 15\% 的训练展示时，Lasso 在十次抽样中有九次将全部特征系数压到零，另一次只保留了候选新闻的类别总数。同一次展示的候选共享这个值，因此十次拟合都给同一组候选打出了相同的分数。这也解释了为什么 Lasso 的抽样波动很小，排序效果却很差。
+
+LambdaRank 对样本量的依赖体现在训练与验证表现的分化。随着训练展示减少，树模型可用于学习特征组合的点击记录变少，模型更容易把少数读者的点击偏好当作普遍规律。训练得分上升的同时，次日排序效果反而下降。
+
+\subsubsection{小样本下的调整方向}
+\noindent\hspace*{2em}\textbf{正则化模型。} 训练候选减少后，固定 $C$ 会增强相对惩罚。我们按候选行数校正 $C$，并与重新调参的结果比较。
+
+\textbf{LambdaRank。} 为减少过拟合，我们调整树深和叶节点上限，比较 $(5,15)$、$(4,15)$、$(3,7)$、$(2,4)$ 四种组合。每组考察 20、40、80、120、200 轮，用种子 42 选参，再用五个种子重训。
+
+\textbf{MLP。} 原模型训练 8 轮，样本减少后每轮更新次数也减少。先将更新次数补至全量训练水平，再分别尝试单层 32 个神经元和保留原双层网络、加入 0.3 的 Dropout。
+\endgroup
+
+\clearpage
+\begingroup
+\setlength{\intextsep}{6pt}
+\subsection{调整前后的效果比较}
+\subsubsection{调整方法与评价标准}
+调整前沿用第二问的超参数，调整后在同一批展示上重新训练。需要重新调参时，用训练子集的最后一天验证，其余日期训练。选定参数后用整个子集重训，在原验证日评分。
+
+设 $n$ 为训练候选行数。将总损失除以 $n$ 后，惩罚项的权重为 $1/(nC)$。为保持这一权重，按全量与抽样后的实际候选行数之比校正 $C$。
+\[
+ C_{\mathrm{new}}=C_{\mathrm{old}}\frac{n_{\mathrm{full}}}{n_{\mathrm{sub}}}.
+\]
+重新调参时，比较原值及校正值的 0.01、0.03、0.1、0.3、1、3、10 倍。Elastic Net 的混合比例固定为 0.1。
+
+\subsubsection{五种模型的调整效果}
+\begin{table}[H]
+\centering\small\linespread{1.12}\selectfont
+\caption{小样本下调整前后的三折平均 nDCG@5}\label{tab:q3adjust}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrrr@{}}
+\toprule
+模型 & 调整策略 & 训练比例 & 调整前 & 调整后 & 相对提升 & 改善次数\\\midrule
+Ridge & 校正正则化强度 & 15\% & 0.35884 & 0.36196 & $+0.87\%$ & 10/10\\
+ &  & 35\% & 0.36190 & 0.36277 & $+0.24\%$ & 9/10\\
+\addlinespace[3pt]
+Lasso & 校正正则化强度 & 15\% & 0.31464 & 0.35829 & $\mathbf{+13.87\%}$ & 10/10\\
+ &  & 35\% & 0.35136 & 0.35761 & $+1.78\%$ & 10/10\\
+\addlinespace[3pt]
+Elastic Net & 校正正则化强度 & 15\% & 0.35818 & 0.36192 & $+1.04\%$ & 10/10\\
+ &  & 35\% & 0.36197 & 0.36268 & $+0.20\%$ & 9/10\\
+\addlinespace[3pt]
+LambdaRank & 限制模型复杂度 & 15\% & 0.34955 & 0.35730 & $+2.22\%$ & 10/10\\
+ &  & 35\% & 0.36300 & 0.36296 & $-0.01\%$ & 6/10\\
+\addlinespace[3pt]
+MLP & 补足步数并加 Dropout & 15\% & 0.33132 & 0.33905 & $+2.33\%$ & 10/10\\
+ &  & 35\% & 0.34114 & 0.34776 & $+1.94\%$ & 9/10\\
+\bottomrule
+\end{tabular*}
+\end{table}
+{\small 相对提升按未舍入的均分计算。改善次数指十次配对抽样中，调整后三折均分更高的次数。}
+
+\textbf{正则化强度。} 三种正则化模型在两档样本下，按样本量校正均优于重新调参。Lasso 的改善最明显。保留 15\% 时，平均非零系数由 3.2 个增至 13.1 个，模型重新获得区分候选新闻的能力，得分恢复到全量水平。
+
+\textbf{树的复杂度。} 保留 15\% 时，30 次选参中有 17 次选中深度为 2 的树，训练与验证得分差由 0.34441 缩至 0.12336。保留 35\% 时，限制树的规模也缩小了分差，但对验证均分影响很小。
+
+\textbf{网络训练。} 保留 15\% 时，单独补足步数使验证均分下降 0.00529。在相同更新次数下加入 Dropout，均分回升 0.01301。两档样本下，加入 Dropout 都比缩小网络更有效。
+\endgroup
+
+\clearpage
+\subsection{不同训练规模下的模型选择}
+\subsubsection{同一次抽样中的模型差异}
+图~\ref{fig:q3pairs} 以第二问选出的原 LambdaRank 为基准。每次抽样都在相同训练子集上重新拟合各模型，零线右侧表示三折均分高于原 LambdaRank。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{figures/q3_paired_v2.pdf}
+\caption{相对原 LambdaRank 的配对得分差}\label{fig:q3pairs}
+\end{figure}
+{\small 每个圆点代表一次抽样，菱形代表十次抽样的平均差值。}
+
+保留 15\% 时，三种方案在十次抽样中均超过原 LambdaRank。校正 Ridge 和校正 Elastic Net 分别领先 0.01241 和 0.01237。两者均分接近，校正 Ridge 的抽样标准差更小（0.00065 对 0.00109）。
+
+保留 35\% 时，三种方案的平均分差都在 0.00032 以内。调整后的 LambdaRank 虽有六次领先，平均得分仍略低于原配置，因此沿用第二问的方案。
+
+\subsubsection{最终建议}
+\begin{table}[H]
+\centering\small\linespread{1.15}\selectfont
+\caption{各训练规模下的推荐方案}\label{tab:q3choice}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrp{.42\linewidth}@{}}
+\toprule
+训练比例 & 推荐模型 & nDCG@5 & 选择依据\\\midrule
+15\% & 校正 Ridge & 0.36196 & 均分最高，抽样波动小。\\
+35\% & 原 LambdaRank & 0.36300 & 保持均分第一，重新选参收益有限。\\
+100\% & 原 LambdaRank & 0.37232 & 三折均分领先 Ridge 0.00930。\\
+\bottomrule
+\end{tabular*}
+\end{table}
